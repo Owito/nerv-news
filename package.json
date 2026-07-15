@@ -1,0 +1,22 @@
+{
+  "name": "nerv-news",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "MAGI // News Sync — noticiero automático de anime, manga y videojuegos (JP) traducido a EN/ES, con estética NERV.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "start": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.111.0",
+    "nerv-ui-css": "^1.0.0",
+    "resend": "^6.17.2",
+    "rss-parser": "^3.13.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "tsx": "^4.23.1",
+    "typescript": "^7.0.2"
+  }
+}
