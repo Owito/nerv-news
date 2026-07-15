@@ -9,8 +9,8 @@
     "start": "tsx src/main.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.111.0",
     "nerv-ui-css": "^1.0.0",
+    "openai": "^6.47.0",
     "resend": "^6.17.2",
     "rss-parser": "^3.13.0"
   },

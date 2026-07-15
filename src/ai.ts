@@ -1,33 +1,18 @@
-import Anthropic from '@anthropic-ai/sdk'
+import OpenAI from 'openai'
 import type { NewsItem, RawItem } from './types'
 
-/** Modelo por defecto (configurable). claude-opus-4-8 es el recomendado;
- *  para bajar costo del cron se puede poner NEWS_MODEL=claude-haiku-4-5. */
-const MODEL = process.env.NEWS_MODEL || 'claude-opus-4-8'
-
-const SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    execEs: { type: 'string' },
-    execEn: { type: 'string' },
-    items: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          id: { type: 'integer' },
-          titleEn: { type: 'string' },
-          titleEs: { type: 'string' },
-          summaryEs: { type: 'string' },
-        },
-        required: ['id', 'titleEn', 'titleEs', 'summaryEs'],
-      },
-    },
-  },
-  required: ['execEs', 'execEn', 'items'],
-} as const
+/**
+ * IA agnóstica de proveedor (compatible con OpenAI). Por defecto usa la API
+ * GRATUITA de Google Gemini (gratis indefinido, sin tarjeta). Se puede cambiar
+ * a cualquier proveedor compatible con OpenAI vía variables de entorno:
+ *   AI_API_KEY   clave del proveedor (obligatoria para activar la IA)
+ *   AI_BASE_URL  endpoint (default: Gemini)
+ *   AI_MODEL     modelo (default: gemini-2.5-flash)
+ * Alternativas gratis: Groq (https://api.groq.com/openai/v1, llama-3.3-70b-versatile),
+ * GitHub Models (https://models.github.ai/inference, openai/gpt-4o-mini).
+ */
+const BASE_URL = process.env.AI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/'
+const MODEL = process.env.AI_MODEL || 'gemini-2.5-flash'
 
 interface AiResult {
   execEs: string
@@ -39,24 +24,27 @@ interface AiResult {
 function fallback(raw: RawItem[]): { items: NewsItem[]; execEs: string; execEn: string; aiUsed: false } {
   return {
     aiUsed: false,
-    execEs: 'Resumen ejecutivo no disponible (configura ANTHROPIC_API_KEY para activar la IA).',
-    execEn: 'Executive summary unavailable (set ANTHROPIC_API_KEY to enable AI).',
-    items: raw.map((it) => ({
-      ...it,
-      titleEn: it.lang === 'en' ? it.title : it.title,
-      titleEs: it.title,
-      summaryEs: it.snippet || '—',
-    })),
+    execEs: 'Resumen ejecutivo no disponible (configura AI_API_KEY para activar la IA).',
+    execEn: 'Executive summary unavailable (set AI_API_KEY to enable AI).',
+    items: raw.map((it) => ({ ...it, titleEn: it.title, titleEs: it.title, summaryEs: it.snippet || '—' })),
   }
 }
 
-/** Traduce y resume las noticias con Claude. Degrada con elegancia si no hay clave o falla. */
+/** Extrae el objeto JSON aunque venga envuelto en ```json ... ```. */
+function parseJson(text: string): AiResult {
+  const cleaned = text.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim()
+  const start = cleaned.indexOf('{')
+  const end = cleaned.lastIndexOf('}')
+  return JSON.parse(cleaned.slice(start, end + 1)) as AiResult
+}
+
+/** Traduce y resume las noticias con una IA gratuita. Degrada con elegancia si no hay clave o falla. */
 export async function enrich(
   raw: RawItem[],
 ): Promise<{ items: NewsItem[]; execEs: string; execEn: string; aiUsed: boolean }> {
-  if (!process.env.ANTHROPIC_API_KEY || raw.length === 0) return fallback(raw)
+  if (!process.env.AI_API_KEY || raw.length === 0) return fallback(raw)
 
-  const client = new Anthropic()
+  const client = new OpenAI({ apiKey: process.env.AI_API_KEY, baseURL: BASE_URL })
   const payload = raw.map((it, i) => ({
     id: i,
     category: it.category,
@@ -67,27 +55,29 @@ export async function enrich(
 
   const system =
     'Eres el editor de MAGI // News Sync, un noticiero de anime, manga y videojuegos japoneses ' +
-    'para una empresa de anime y manga digital. Recibes noticias en japonés e inglés. Para cada una: ' +
-    'traduce el titular a inglés (titleEn) y a español neutro (titleEs), y escribe un resumen en español ' +
-    'neutro de una o dos frases (summaryEs) con lo importante. No inventes datos que no estén en el titular ' +
-    'o el snippet. Además, escribe un resumen ejecutivo del día en español (execEs) y en inglés (execEn), ' +
-    'de dos o tres frases, destacando lo más relevante en conjunto. Devuelve SOLO el JSON del esquema.'
+    'para una empresa de anime y manga digital. Recibes noticias en japonés e inglés y respondes ' +
+    'SOLO con un objeto JSON válido (sin markdown, sin texto extra) con esta forma exacta: ' +
+    '{"execEs": string, "execEn": string, "items": [{"id": number, "titleEn": string, "titleEs": string, "summaryEs": string}]}. ' +
+    'Para cada noticia: traduce el titular a inglés (titleEn) y a español neutro (titleEs), y escribe un ' +
+    'resumen en español neutro de una o dos frases (summaryEs) con lo importante, sin inventar datos que ' +
+    'no estén en el titular o el snippet. "execEs" y "execEn" son un resumen ejecutivo del día (2-3 frases) ' +
+    'en español e inglés, destacando lo más relevante en conjunto. Incluye un item por cada id recibido.'
 
   try {
-    const response = await client.messages.create({
+    const completion = await client.chat.completions.create({
       model: MODEL,
-      max_tokens: 8000,
-      system,
-      output_config: {
-        effort: 'low',
-        format: { type: 'json_schema', schema: SCHEMA as unknown as Record<string, unknown> },
-      },
-      messages: [{ role: 'user', content: JSON.stringify(payload) }],
+      temperature: 0.3,
+      max_tokens: 6000,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: `Noticias (JSON):\n${JSON.stringify(payload)}` },
+      ],
     })
 
-    const textBlock = response.content.find((b) => b.type === 'text')
-    if (!textBlock || textBlock.type !== 'text') throw new Error('sin bloque de texto')
-    const parsed = JSON.parse(textBlock.text) as AiResult
+    const content = completion.choices[0]?.message?.content
+    if (!content) throw new Error('respuesta vacía')
+    const parsed = parseJson(content)
     const byId = new Map(parsed.items.map((r) => [r.id, r]))
 
     const items: NewsItem[] = raw.map((it, i) => {

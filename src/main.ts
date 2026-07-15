@@ -10,7 +10,7 @@ async function main() {
   const nowIso = new Date().toISOString()
 
   const report = await buildReport(nowIso)
-  console.log(`  · IA: ${report.aiUsed ? 'ACTIVA (traducción real)' : 'RESPALDO (sin ANTHROPIC_API_KEY)'}`)
+  console.log(`  · IA: ${report.aiUsed ? 'ACTIVA (traducción real)' : 'RESPALDO (sin AI_API_KEY)'}`)
   const total = report.sections.reduce((n, s) => n + s.items.length, 0)
   console.log(`  · ${total} noticias en ${report.sections.length} secciones`)
 
